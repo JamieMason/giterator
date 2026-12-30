@@ -7,7 +7,7 @@
       "packages": [
         "**"
       ],
-      "pinVersion": "20.19.0"
+      "pinVersion": "24.19.5"
     }
   ]
 }

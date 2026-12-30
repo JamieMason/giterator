@@ -1,20 +1,19 @@
 {
   "compilerOptions": {
     "declaration": true,
-    "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true,
-    "lib": ["ES2020"],
+    "erasableSyntaxOnly": true,
+    "exactOptionalPropertyTypes": true,
+    "lib": ["ES2024", "ESNext.Array"],
     "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    "noEmit": true,
     "noUncheckedIndexedAccess": true,
-    "outDir": "./dist",
-    "removeComments": true,
-    "resolveJsonModule": true,
-    "rootDir": "./src",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "skipLibCheck": true,
     "strict": true,
-    "target": "ES2020"
+    "target": "ES2024",
+    "types": ["node"],
+    "verbatimModuleSyntax": true
   },
-  "include": ["./src/**/*.ts"],
-  "exclude": ["./src/**/*.spec.ts"]
+  "include": ["src", "test", "vitest.config.ts"]
 }

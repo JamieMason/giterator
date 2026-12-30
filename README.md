@@ -5,8 +5,11 @@
 ## Installation
 
 ```
-npm install --save giterator
+npm install giterator
 ```
+
+Requires Node.js 24 or newer, and `git`. giterator is published as ES modules
+only.
 
 ## Usage
 
