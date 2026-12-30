@@ -14,6 +14,7 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text'],
       include: ['src/**/*.ts'],
+      thresholds: { lines: 95, functions: 95, branches: 90, statements: 95 },
     },
   },
 });

@@ -17,7 +17,6 @@ only.
 import { giterator } from 'giterator';
 
 for await (const commit of giterator('/Users/foldleft/Dev/syncpack', {
-  pageSize: 20,
   skipMerges: true,
   tokenNames: ['authorName', 'subject', 'refNames'],
 })) {
@@ -55,7 +54,8 @@ Our example would produce;
 
 ### `directory` string
 
-Absolute path to your locally cloned git repository.
+Path to your locally cloned git repository, or to a directory inside it to read
+only the commits which changed that directory.
 
 ### `options.tokenNames` string[]
 
@@ -89,6 +89,29 @@ For more information see the
 ### `options.skipMerges` boolean
 
 Whether to exclude merge commits from being returned (defaults to true).
+
+### `options.spawn` function
+
+Optional replacement for `spawn` from `node:child_process`, for testing or
+custom process handling.
+
+## Errors
+
+The loop throws if git can't be run or exits with an error, such as when
+`directory` is not in a git repository or the repository has no commits yet.
+
+```js
+try {
+  for await (const commit of giterator('/not/a/repo')) {
+    console.log(commit);
+  }
+} catch (error) {
+  console.error(error.message);
+  // git log failed in "/not/a/repo": fatal: not a git repository ...
+}
+```
+
+Git stops running if you leave the loop early.
 
 ## Badges
 

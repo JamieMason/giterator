@@ -1,20 +1,26 @@
-import { spawn as defaultSpawn } from 'node:child_process';
-import { isBoolean, isNumber } from 'expect-more';
-import type { Giterator } from '../index.js';
+import { spawn as nodeSpawn } from 'node:child_process';
+import type { Options, TokenName } from '../types.js';
 import { tokensByName } from './tokens-by-name.js';
 
-export function getConfig(
-  options?: Partial<Giterator.Options>,
-): Giterator.InternalOptions {
-  const o = options || {};
-  return {
-    tokenNames: o.tokenNames || getAllTokenNames(),
-    pageSize: isNumber(o.pageSize) ? o.pageSize : 20,
-    skipMerges: isBoolean(o.skipMerges) ? o.skipMerges : true,
-    spawn: o.spawn || defaultSpawn,
-  };
+const allTokenNames = Object.keys(tokensByName) as TokenName[];
 
-  function getAllTokenNames() {
-    return Object.keys(tokensByName) as Giterator.TokenName[];
+export function getConfig({
+  tokenNames = allTokenNames,
+  skipMerges = true,
+  spawn = nodeSpawn,
+}: Partial<Options>): Options {
+  assertValidTokenNames(tokenNames);
+  return { tokenNames, skipMerges, spawn };
+}
+
+function assertValidTokenNames(tokenNames: TokenName[]): void {
+  if (tokenNames.length === 0) {
+    throw new TypeError('tokenNames must not be empty');
+  }
+  const unknownNames = tokenNames.filter(
+    (tokenName) => !Object.hasOwn(tokensByName, tokenName),
+  );
+  if (unknownNames.length > 0) {
+    throw new TypeError(`unknown tokenNames: ${unknownNames.join(', ')}`);
   }
 }

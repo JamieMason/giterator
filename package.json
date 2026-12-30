@@ -4,9 +4,6 @@
   "version": "0.6.0",
   "author": "Jamie Mason <jamie@foldleft.io> (https://github.com/JamieMason)",
   "bugs": "https://github.com/JamieMason/giterator/issues",
-  "dependencies": {
-    "expect-more": "1.3.0"
-  },
   "devDependencies": {
     "@release-it/conventional-changelog": "12.0.2",
     "@types/node": "24.19.5",

@@ -1,65 +1,276 @@
-import { expect, it } from 'vitest';
-import type { Giterator } from './index.js';
-import { giterator } from './index.js';
+import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { createDirectory, createRepo } from '../test/create-repo.js';
+import { type Giterator, giterator } from './index.js';
 
-it('yields an object with all data for each commit as an async generator', async () => {
-  for await (const commit of giterator('.')) {
-    expect(commit).toEqual({
-      authorDate: expect.any(String),
-      authorDateRelative: expect.any(String),
-      authorEmail: expect.any(String),
-      authorName: expect.any(String),
-      body: expect.any(String),
-      commitHash: expect.any(String),
-      commitNotes: expect.any(String),
-      committerDate: expect.any(String),
-      committerDateRelative: expect.any(String),
-      committerEmail: expect.any(String),
-      committerName: expect.any(String),
-      parentHashes: expect.any(String),
-      refNames: expect.any(String),
-      reflogIdentityEmail: expect.any(String),
-      reflogIdentityName: expect.any(String),
-      reflogSelector: expect.any(String),
-      reflogSubject: expect.any(String),
-      sanitizedSubjectLine: expect.any(String),
-      subject: expect.any(String),
-      treeHash: expect.any(String),
+const subjectOnly = {
+  tokenNames: ['subject'],
+} satisfies Partial<Giterator.Options>;
+
+const getSubjects = async (
+  directory: string,
+  options?: Partial<Giterator.Options>,
+) => {
+  const commits = await Array.fromAsync(
+    giterator(directory, { ...subjectOnly, ...options }),
+  );
+  return commits.map((commit) => commit.subject);
+};
+
+describe('reading commits', () => {
+  it('yields every token by default', async () => {
+    const { directory, git, commit } = createRepo();
+    commit('first');
+    commit('feat: add things\n\nline one\nline two');
+    git('tag', '1.0.0');
+    git('notes', 'add', '--message', 'a note');
+
+    const [latest] = await Array.fromAsync(giterator(directory));
+
+    expect(latest).toEqual({
+      authorDate: expect.stringMatching(/^2024-01-01T00:02:00(Z|\+00:00)$/),
+      authorDateRelative: expect.stringMatching(/ago$/),
+      authorEmail: 'ada@example.com',
+      authorName: 'Ada Lovelace',
+      body: 'line one\nline two',
+      commitHash: git('rev-parse', 'HEAD'),
+      commitNotes: 'a note',
+      committerDate: expect.stringMatching(/^2024-01-01T00:02:00(Z|\+00:00)$/),
+      committerDateRelative: expect.stringMatching(/ago$/),
+      committerEmail: 'ada@example.com',
+      committerName: 'Ada Lovelace',
+      parentHashes: git('rev-parse', 'HEAD~1'),
+      refNames: 'HEAD -> main, tag: 1.0.0',
+      reflogIdentityEmail: '',
+      reflogIdentityName: '',
+      reflogSelector: '',
+      reflogSubject: '',
+      sanitizedSubjectLine: 'feat-add-things',
+      subject: 'feat: add things',
+      treeHash: git('rev-parse', 'HEAD^{tree}'),
     });
-    break;
-  }
+  });
+
+  it('yields only the requested tokens', async () => {
+    const { directory, git, commit } = createRepo();
+    commit('only');
+
+    const commits = await Array.fromAsync(
+      giterator(directory, { tokenNames: ['subject', 'commitHash'] }),
+    );
+
+    expect(commits).toEqual([
+      { subject: 'only', commitHash: git('rev-parse', 'HEAD') },
+    ]);
+  });
+
+  it('yields the newest commit first', async () => {
+    const { directory, commit } = createRepo();
+    commit('first');
+    commit('second');
+    commit('third');
+
+    expect(await getSubjects(directory)).toEqual(['third', 'second', 'first']);
+  });
+
+  it('yields only commits which changed the given subdirectory', async () => {
+    const { directory, commit } = createRepo();
+    commit('outside');
+    commit('inside', 'packages/a/file.txt');
+
+    expect(await getSubjects(join(directory, 'packages/a'))).toEqual([
+      'inside',
+    ]);
+  });
+
+  it('accepts a relative directory', async () => {
+    const { directory, commit } = createRepo();
+    commit('inside', 'packages/a/file.txt');
+    const relativePath = relative(process.cwd(), join(directory, 'packages/a'));
+
+    expect(await getSubjects(relativePath)).toEqual(['inside']);
+  });
 });
 
-it('yields a smaller subset of data when tokenNames are specified', async () => {
-  for await (const commit of giterator('.', {
-    tokenNames: ['commitHash', 'subject'],
-  })) {
-    expect(commit).toEqual({
-      commitHash: expect.any(String),
-      subject: expect.any(String),
-    });
-    break;
-  }
-});
-
-it('uses custom spawn function when provided', async () => {
-  let spawnWasCalled = false;
-  const customSpawn: Giterator.Options['spawn'] = () => {
-    spawnWasCalled = true;
-    const EventEmitter = require('node:events');
-    const emitter = new EventEmitter.EventEmitter();
-    setTimeout(() => emitter.emit('close'), 0);
-    emitter.stdout = null;
-    emitter.stderr = null;
-    return emitter;
+describe('merge commits', () => {
+  const createRepoWithMerge = () => {
+    const repo = createRepo();
+    repo.commit('base');
+    repo.git('switch', '--quiet', '--create', 'feature');
+    repo.commit('on feature', 'feature.txt');
+    repo.git('switch', '--quiet', 'main');
+    repo.commit('on main', 'main.txt');
+    repo.git('merge', '--quiet', '--no-ff', '--message', 'merged', 'feature');
+    return repo;
   };
 
-  for await (const _commit of giterator('.', {
-    tokenNames: ['commitHash'],
-    spawn: customSpawn,
-  })) {
-    break;
-  }
+  it('skips them by default', async () => {
+    const { directory } = createRepoWithMerge();
 
-  expect(spawnWasCalled).toBe(true);
+    expect(await getSubjects(directory)).toEqual([
+      'on main',
+      'on feature',
+      'base',
+    ]);
+  });
+
+  it('includes them when skipMerges is false', async () => {
+    const { directory } = createRepoWithMerge();
+
+    expect(await getSubjects(directory, { skipMerges: false })).toEqual([
+      'merged',
+      'on main',
+      'on feature',
+      'base',
+    ]);
+  });
 });
+
+describe('unusual commits', () => {
+  it('keeps text which looks like markup', async () => {
+    const { directory, commit } = createRepo();
+    commit('fix: handle </subject> and <commit> tags');
+
+    expect(await getSubjects(directory)).toEqual([
+      'fix: handle </subject> and <commit> tags',
+    ]);
+  });
+
+  it('keeps commits intact when they are larger than one chunk of output', async () => {
+    const { directory, commit } = createRepo();
+    const bodies = ['a', 'b', 'c'].map((id) => `${id}${'é'.repeat(100_000)}`);
+    bodies.forEach((body) => commit(`subject\n\n${body}`));
+
+    const commits = await Array.fromAsync(
+      giterator(directory, { tokenNames: ['subject', 'body'] }),
+    );
+
+    expect(commits).toEqual(
+      bodies.toReversed().map((body) => ({ subject: 'subject', body })),
+    );
+  });
+
+  it('reads UTF-8 when the repo is configured to log in another encoding', async () => {
+    const { directory, git, commit } = createRepo();
+    git('config', 'i18n.logOutputEncoding', 'ISO-8859-1');
+    commit('café');
+
+    expect(await getSubjects(directory)).toEqual(['café']);
+  });
+
+  it('ignores signature output when the repo is configured to show it', async () => {
+    const { directory, git, commit } = createRepo();
+    commit('signed');
+    signHeadWithInvalidSignature(git, directory);
+    git('config', 'log.showSignature', 'true');
+    const gpg = join(directory, '.git', 'fake-gpg');
+    writeFileSync(gpg, '#!/bin/sh\necho "gpg: bad signature" >&2\nexit 1\n', {
+      mode: 0o755,
+    });
+    git('config', 'gpg.program', gpg);
+
+    expect(await getSubjects(directory)).toEqual(['signed']);
+  });
+});
+
+describe('running git', () => {
+  const createSpawnSpy = () => {
+    const children: ChildProcess[] = [];
+    const spy = vi.fn<Giterator.Options['spawn']>((command, args, options) => {
+      const child = spawn(command, args, options);
+      children.push(child);
+      return child;
+    });
+    return { children, spy };
+  };
+
+  it('uses one process, through the given spawn function', async () => {
+    const { directory, commit } = createRepo();
+    commit('first');
+    commit('second');
+    const { spy } = createSpawnSpy();
+
+    await getSubjects(directory, { spawn: spy });
+
+    expect(spy).toHaveBeenCalledExactlyOnceWith('git', expect.any(Array), {
+      cwd: directory,
+    });
+  });
+
+  it('stops git when the caller stops early', async () => {
+    const { directory, commit } = createRepo();
+    const largerThanStreamBuffers = 'x'.repeat(500_000);
+    commit(`first\n\n${largerThanStreamBuffers}`);
+    commit('second');
+    const { children, spy } = createSpawnSpy();
+
+    for await (const _ of giterator(directory, { spawn: spy })) break;
+
+    const [child] = children;
+    if (!child) throw new Error('git was not spawned');
+    if (child.exitCode === null && child.signalCode === null) {
+      await once(child, 'close');
+    }
+    expect(child.signalCode).not.toBeNull();
+  });
+});
+
+describe('failures', () => {
+  it("rejects with git's message when the directory is not in a repo", async () => {
+    const directory = createDirectory();
+
+    await expect(getSubjects(directory)).rejects.toThrow(
+      /git log failed in ".*giterator-.*": fatal: not a git repository/,
+    );
+  });
+
+  it('rejects when the repo has no commits', async () => {
+    const { directory } = createRepo();
+
+    await expect(getSubjects(directory)).rejects.toThrow(
+      /does not have any commits yet/,
+    );
+  });
+
+  it('rejects when the directory does not exist', async () => {
+    const directory = join(createDirectory(), 'missing');
+
+    await expect(getSubjects(directory)).rejects.toMatchObject({
+      message: `could not run git in "${directory}"`,
+      cause: { code: 'ENOENT' },
+    });
+  });
+
+  it('rejects a token name which does not exist', async () => {
+    const tokenNames = ['subject', 'wat'] as Giterator.TokenName[];
+
+    await expect(getSubjects('.', { tokenNames })).rejects.toThrow(
+      new TypeError('unknown tokenNames: wat'),
+    );
+  });
+
+  it('rejects an empty list of token names', async () => {
+    await expect(getSubjects('.', { tokenNames: [] })).rejects.toThrow(
+      new TypeError('tokenNames must not be empty'),
+    );
+  });
+});
+
+function signHeadWithInvalidSignature(
+  git: (...args: string[]) => string,
+  directory: string,
+) {
+  const signature =
+    'gpgsig -----BEGIN PGP SIGNATURE-----\n \n invalid\n -----END PGP SIGNATURE-----';
+  const signed = git('cat-file', 'commit', 'HEAD').replace(
+    /^committer .*$/m,
+    (committer) => `${committer}\n${signature}`,
+  );
+  const filePath = join(directory, '.git', 'SIGNED_COMMIT');
+  writeFileSync(filePath, `${signed}\n`);
+  const hash = git('hash-object', '-t', 'commit', '-w', filePath);
+  git('reset', '--quiet', '--hard', hash);
+}
