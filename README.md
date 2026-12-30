@@ -54,8 +54,8 @@ Our example would produce;
 
 ### `directory` string
 
-Path to your locally cloned git repository, or to a directory inside it to read
-only the commits which changed that directory.
+Path to your locally cloned git repository, to read every commit. Use a
+directory inside it to read only the commits which changed that directory.
 
 ### `options.tokenNames` string[]
 
@@ -107,7 +107,7 @@ try {
   }
 } catch (error) {
   console.error(error.message);
-  // git log failed in "/not/a/repo": fatal: not a git repository ...
+  // git rev-parse failed in "/not/a/repo": fatal: not a git repository ...
 }
 ```
 

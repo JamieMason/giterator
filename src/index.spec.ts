@@ -129,6 +129,62 @@ describe('merge commits', () => {
   });
 });
 
+describe('commits which change no files', () => {
+  const createRepoWithUnchangedFiles = () => {
+    const repo = createRepo();
+    repo.commit('base', 'packages/a/file.txt');
+    repo.git('switch', '--quiet', '--create', 'feature');
+    repo.commit('on feature', 'packages/a/file.txt');
+    repo.git('switch', '--quiet', 'main');
+    repo.git('merge', '--quiet', '--no-ff', '--message', 'merged', 'feature');
+    repo.git('commit', '--quiet', '--allow-empty', '--message', 'empty');
+    return repo;
+  };
+
+  it('includes every commit in the repo when skipMerges is false', async () => {
+    const { directory, git } = createRepoWithUnchangedFiles();
+
+    const subjects = await getSubjects(directory, { skipMerges: false });
+
+    expect(subjects).toEqual(['empty', 'merged', 'on feature', 'base']);
+    expect(subjects).toHaveLength(Number(git('rev-list', '--count', 'HEAD')));
+  });
+
+  it('includes every commit except merges by default', async () => {
+    const { directory } = createRepoWithUnchangedFiles();
+
+    expect(await getSubjects(directory)).toEqual([
+      'empty',
+      'on feature',
+      'base',
+    ]);
+  });
+
+  it('includes every commit in a linked worktree and a bare clone', async () => {
+    const { directory, git } = createRepoWithUnchangedFiles();
+    const worktree = join(createDirectory(), 'worktree');
+    const bareClone = join(createDirectory(), 'bare.git');
+    git('worktree', 'add', '--quiet', '--detach', worktree);
+    git('clone', '--quiet', '--bare', directory, bareClone);
+    const everySubject = ['empty', 'merged', 'on feature', 'base'];
+
+    expect(await getSubjects(worktree, { skipMerges: false })).toEqual(
+      everySubject,
+    );
+    expect(await getSubjects(bareClone, { skipMerges: false })).toEqual(
+      everySubject,
+    );
+  });
+
+  it('leaves them out when reading a subdirectory', async () => {
+    const { directory } = createRepoWithUnchangedFiles();
+
+    expect(
+      await getSubjects(join(directory, 'packages/a'), { skipMerges: false }),
+    ).toEqual(['on feature', 'base']);
+  });
+});
+
 describe('unusual commits', () => {
   it('keeps text which looks like markup', async () => {
     const { directory, commit } = createRepo();
@@ -187,7 +243,7 @@ describe('running git', () => {
     return { children, spy };
   };
 
-  it('uses one process, through the given spawn function', async () => {
+  it('starts every process through the given spawn function', async () => {
     const { directory, commit } = createRepo();
     commit('first');
     commit('second');
@@ -195,9 +251,11 @@ describe('running git', () => {
 
     await getSubjects(directory, { spawn: spy });
 
-    expect(spy).toHaveBeenCalledExactlyOnceWith('git', expect.any(Array), {
-      cwd: directory,
-    });
+    const cwd = { cwd: directory };
+    expect(spy.mock.calls).toEqual([
+      ['git', expect.arrayContaining(['rev-parse']), cwd],
+      ['git', expect.arrayContaining(['log']), cwd],
+    ]);
   });
 
   it('stops git when the caller stops early', async () => {
@@ -209,7 +267,7 @@ describe('running git', () => {
 
     for await (const _ of giterator(directory, { spawn: spy })) break;
 
-    const [child] = children;
+    const child = children.at(-1);
     if (!child) throw new Error('git was not spawned');
     if (child.exitCode === null && child.signalCode === null) {
       await once(child, 'close');
@@ -223,7 +281,7 @@ describe('failures', () => {
     const directory = createDirectory();
 
     await expect(getSubjects(directory)).rejects.toThrow(
-      /git log failed in ".*giterator-.*": fatal: not a git repository/,
+      /git rev-parse failed in ".*giterator-.*": fatal: not a git repository/,
     );
   });
 
